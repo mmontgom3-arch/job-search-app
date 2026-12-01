@@ -102,6 +102,17 @@ a{color:var(--acc-ink)}
 .login .alt{background:none;border:0;box-shadow:none;color:var(--acc-ink);margin-top:8px}
 .login .msg{font-size:13.5px;color:var(--mute);margin-top:12px;min-height:20px}
 [hidden]{display:none!important}
+.resume{max-width:900px;margin:auto;padding:28px max(4vw,16px) 64px}
+.rhead{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between;margin-bottom:18px}
+.rhead h1{font-size:clamp(26px,3.4vw,34px);font-weight:600;margin-top:12px}
+.ghost{box-shadow:none;background:transparent;border-color:transparent;padding:0;min-height:32px;color:var(--acc-ink)}
+.rdoc{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:clamp(22px,4vw,48px);box-shadow:var(--sh2);line-height:1.6}
+.rdoc h1{font-size:28px;font-weight:700;margin:0 0 4px}
+.rdoc h2{font-size:13px;font-weight:600;color:var(--acc-ink);margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line);letter-spacing:.02em}
+.rdoc h3{font-size:15.5px;font-weight:600;margin:16px 0 4px;letter-spacing:-.01em}
+.rdoc p{margin:4px 0}.rdoc ul{margin:4px 0 8px;padding-left:20px}.rdoc li{margin:3px 0}
+.rdoc .contact{color:var(--mute);font-size:14px}
+#resumeText{min-height:60vh;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>
 </head>
 <body>
@@ -122,6 +133,7 @@ a{color:var(--acc-ink)}
   <div class="in">
     <div class="brand"><div class="mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div><span>Job search</span></div>
     <div class="acts">
+      <button id="resumeBtn" type="button">Resume</button>
       <button id="settingsBtn" type="button">Search terms</button>
       <button id="signOut" type="button">Sign out</button>
     </div>
@@ -143,6 +155,18 @@ a{color:var(--acc-ink)}
   </section>
   <aside class="detail" id="detail" aria-live="polite"><div class="empty">Select a job to see the review and posting.</div></aside>
 </main>
+<section class="resume" id="resumeView" hidden>
+  <div class="rhead">
+    <div><button type="button" id="backJobs" class="ghost">Back to jobs</button><h1>Your resume</h1><p class="meta" id="resumeMeta">Claude scores every job against this version.</p></div>
+    <div class="acts"><button type="button" id="copyResume">Copy text</button><button type="button" id="editResume" class="primary">Edit</button></div>
+  </div>
+  <article class="rdoc" id="resumeDoc"><p class="meta">Loading...</p></article>
+  <div id="resumeEditor" hidden>
+    <p class="meta">Simple formatting: # for your name, ## for sections, ### for job titles, - for bullets, **bold**.</p>
+    <textarea id="resumeText" aria-label="Resume text"></textarea>
+    <div class="acts" style="justify-content:flex-end;margin-top:12px"><button type="button" id="cancelResume">Cancel</button><button type="button" id="saveResume" class="go">Save resume</button></div>
+  </div>
+</section>
 </div>
 <dialog id="settings">
   <h2 style="font-size:24px">Search terms</h2>
@@ -161,6 +185,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const safeUrl=u=>typeof u==="string"&&u.startsWith("https://")?u:"";
 const say=t=>{$("#status").textContent=t};
 const sb=window.supabase.createClient(SB_URL,SB_KEY);
+let resume={content:"",updated_at:null},editing=false;
 let jobs=[],terms=[],filter="Active",openId=null,signup=false,channel=null;
 
 const fromRow=r=>({id:r.id,title:r.title,company:r.company,location:r.location,posted:r.posted,jobType:r.job_type,pay:r.pay,url:r.url,description:r.description,score:r.score,matchScore:r.match_score,missing:r.missing,redFlags:r.red_flags,meets80:r.meets80,meetsMissing:r.meets_missing,call:r.call,summary:r.summary,status:r.status,applyQueued:r.apply_queued,applyState:r.apply_state,notes:r.notes,addedAt:r.added_at});
@@ -211,6 +236,29 @@ async function load(){
   const latest=jobs[0]?.addedAt;say(latest?`Last new job added ${new Date(latest).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}.`:"");
   renderList();if(openId&&document.activeElement?.id!=="notes")renderDetail();
 }
+function md(src){
+  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
+  let out="",inList=false,first=true;
+  for(const raw of String(src||"").split("\n")){
+    const l=raw.trimEnd();
+    if(/^\s*-\s+/.test(l)){if(!inList){out+="<ul>";inList=true}out+="<li>"+inl(l.replace(/^\s*-\s+/,""))+"</li>";continue}
+    if(inList){out+="</ul>";inList=false}
+    if(!l.trim())continue;
+    if(l.startsWith("### "))out+="<h3>"+inl(l.slice(4))+"</h3>";
+    else if(l.startsWith("## "))out+="<h2>"+inl(l.slice(3))+"</h2>";
+    else if(l.startsWith("# ")){out+="<h1>"+inl(l.slice(2))+"</h1>";first=true;continue}
+    else out+=`<p${first?' class="contact"':""}>`+inl(l)+"</p>";
+    first=false;
+  }
+  return out+(inList?"</ul>":"");
+}
+function renderResume(){
+  $("#resumeDoc").innerHTML=resume.content?md(resume.content):'<p class="meta">No resume saved yet. Click Edit to add it.</p>';
+  $("#resumeMeta").textContent=resume.updated_at?`Last updated ${new Date(resume.updated_at).toLocaleDateString([], {month:"short",day:"numeric",year:"numeric"})}. Claude scores every job against this version.`:"Claude scores every job against this version.";
+  $("#resumeDoc").hidden=editing;$("#resumeEditor").hidden=!editing;$("#editResume").hidden=editing;
+}
+async function loadResume(){const {data}=await sb.from("resume").select("content,updated_at").eq("id",1).maybeSingle();if(data)resume=data;renderResume()}
+function showView(v){const r=v==="resume";$("#resumeView").hidden=!r;$("main").hidden=r;$(".hero").hidden=r;if(r){loadResume();window.scrollTo(0,0)}if(location.hash!==(r?"#resume":""))history.replaceState(null,"",r?"#resume":location.pathname)}
 async function loadTerms(){const {data}=await sb.from("job_config").select("terms").eq("id",1).maybeSingle();terms=Array.isArray(data?.terms)?data.terms:[]}
 async function patch(id,data){
   const row={};for(const k in data)row[COLS[k]]=data[k];
@@ -221,6 +269,7 @@ async function patch(id,data){
 async function startApp(){
   $("#login").hidden=true;$("#app").hidden=false;
   await Promise.all([load(),loadTerms()]);
+  showView(location.hash==="#resume"?"resume":"jobs");
   if(!channel)channel=sb.channel("jobs").on("postgres_changes",{event:"*",schema:"public",table:"jobs"},()=>load()).subscribe();
 }
 function showLogin(){$("#app").hidden=true;$("#login").hidden=false}
@@ -246,6 +295,13 @@ $("#detail").addEventListener("focusout",e=>{if(e.target.id!=="notes")return;con
 $("#settingsBtn").addEventListener("click",()=>{$("#terms").value=terms.map(t=>t.search+" | "+t.location).join("\n");$("#settings").showModal()});
 $("#cancelTerms").addEventListener("click",()=>$("#settings").close());
 $("#saveTerms").addEventListener("click",async()=>{const t=$("#terms").value.split("\n").map(l=>l.split("|").map(x=>x.trim())).filter(p=>p[0]&&p[1]).map(p=>({search:p[0],location:p[1]}));if(!t.length)return;$("#settings").close();const {error}=await sb.from("job_config").upsert({id:1,terms:t,updated_at:new Date().toISOString()});if(error)say("Could not save search terms: "+error.message);else{terms=t;say("Search terms saved.")}});
+$("#resumeBtn").addEventListener("click",()=>showView("resume"));
+$("#backJobs").addEventListener("click",()=>{editing=false;showView("jobs")});
+window.addEventListener("hashchange",()=>showView(location.hash==="#resume"?"resume":"jobs"));
+$("#editResume").addEventListener("click",()=>{editing=true;$("#resumeText").value=resume.content||"";renderResume();$("#resumeText").focus()});
+$("#cancelResume").addEventListener("click",()=>{editing=false;renderResume()});
+$("#saveResume").addEventListener("click",async()=>{const content=$("#resumeText").value;const updated_at=new Date().toISOString();$("#saveResume").disabled=true;const {error}=await sb.from("resume").upsert({id:1,content,updated_at});$("#saveResume").disabled=false;if(error){$("#resumeMeta").textContent="Could not save: "+error.message;return}resume={content,updated_at};editing=false;renderResume()});
+$("#copyResume").addEventListener("click",async e=>{try{await navigator.clipboard.writeText((resume.content||"").replace(/\*\*/g,"").replace(/^#+\s/gm,""));e.target.textContent="Copied";setTimeout(()=>e.target.textContent="Copy text",1500)}catch{e.target.textContent="Copy failed"}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("#app").hidden)load()});
 
 sb.auth.getSession().then(({data})=>data.session?startApp():showLogin());
