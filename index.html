@@ -62,7 +62,10 @@ main{max-width:1240px;margin:auto;padding:12px max(4vw,16px) 56px;display:grid;g
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .tag{font-size:12px;font-weight:500;padding:3px 9px;border-radius:99px;background:var(--soft);color:var(--mute);white-space:nowrap;border:1px solid var(--line)}
 .tag.st{background:var(--acc-soft);color:var(--acc-ink);border-color:transparent}
-.tag.q{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tag.q{background:var(--acc);color:#fff;border-color:var(--acc)}
+.tag.q.warn{background:#e0a526;border-color:#e0a526;color:#1b1400}
+.pipe button[data-f=Queued][aria-pressed=true]{background:var(--acc);color:#fff}
+.pipe button[data-f=Queued][aria-pressed=true] b{background:rgb(255 255 255/.22);color:#fff}
 .detail{position:sticky;top:84px;border:1px solid var(--line);border-radius:18px;padding:clamp(20px,2.6vw,30px);background:var(--card);max-height:calc(100vh - 100px);overflow:auto;box-shadow:var(--sh2)}
 .detail h2{font-size:clamp(22px,2.6vw,28px);font-weight:600}
 .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0 16px}
@@ -84,7 +87,9 @@ textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:1
 .applybox{margin-top:4px;padding:18px;border-radius:14px;background:light-dark(#0d0f12,#1c2027);color:#ececf1;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .applybox p{margin:0;font-size:13.5px;color:#a5abb6;flex:1 1 100%}
 .applybox a{color:#7ee2b1;font-size:14px}
-.applybox button:not(.go){background:transparent;color:#ececf1;border-color:#3a3f4a;box-shadow:none}
+.applybox .go{background:var(--acc);border-color:var(--acc);color:#fff}
+.applybox .now{background:#19c97f;border-color:#19c97f;color:#04120b;font-weight:600}
+.applybox button:not(.go):not(.now){background:transparent;color:#ececf1;border-color:#3a3f4a;box-shadow:none}
 .empty{padding:48px 16px;color:var(--mute);text-align:center;border:1px dashed var(--line);border-radius:14px}
 .detail>.empty{border:0}
 .back{display:none}
@@ -141,7 +146,7 @@ a{color:var(--acc-ink)}
 </header>
 <section class="hero">
   <h1>Your pipeline</h1>
-  <p>Claude searches Indeed for you around 6:45 AM, 11:45 AM and 4:45 PM on weekdays and scores each job against your resume. Queue a job and Claude fills out the application, then asks before submitting.</p>
+  <p>Claude searches Indeed at 6:41 AM, 11:41 AM and 4:41 PM on weekdays and Hometown Opportunity each weekday morning, scores each job against your resume, and auto-applies to the strongest matches. Click Apply for me and it goes out on the next hourly run, or Apply now to send it right away.</p>
   <div class="pipe" id="pipe" role="group" aria-label="Filter by status"></div>
   <div id="status" role="status"></div>
 </section>
@@ -190,6 +195,9 @@ let jobs=[],terms=[],filter="Active",openId=null,signup=false,channel=null;
 
 const fromRow=r=>({id:r.id,title:r.title,company:r.company,location:r.location,posted:r.posted,jobType:r.job_type,pay:r.pay,url:r.url,description:r.description,score:r.score,matchScore:r.match_score,missing:r.missing,redFlags:r.red_flags,meets80:r.meets80,meetsMissing:r.meets_missing,call:r.call,summary:r.summary,status:r.status,applyQueued:r.apply_queued,applyState:r.apply_state,notes:r.notes,addedAt:r.added_at});
 const COLS={status:"status",statusAt:"status_at",applyQueued:"apply_queued",applyState:"apply_state",queuedAt:"queued_at",notes:"notes"};
+const QTAG={queued:"In apply queue",prepared:"Resume ready",ready_indeed:"Waiting for laptop",needs_you:"Needs you",in_progress:"Applying now"};
+const STATE_TXT={queued:"Queued. Claude will tailor your resume and cover letter and submit on the next hourly run. Click Apply now to send it right away.",prepared:"Tailored resume and cover letter are ready in Google Drive. Claude submits on the next run.",ready_indeed:"Ready to submit through your Chrome. It goes out on the next laptop run while your laptop is awake, or click Apply now.",needs_you:"Claude stopped and needs you. See notes for the question or reason.",in_progress:"Claude is filling out this application now.",submitted:"Submitted.",failed:"Claude could not finish this one. See notes."};
+const nowPrompt=j=>`Apply now to the job in my apply queue: "${j.title}" at ${j.company} (job id ${j.id} in my Job Search App Supabase project). Do it right away for this one job, following the instructions of my scheduled task "Job search - Indeed apply (laptop)": build the tailored resume and cover letter if they are not ready yet, then submit it in my Chrome. Stop and ask me on any screening question my resume does not answer.`;
 
 function renderPipe(){
   const low=$("#showLow").checked;
@@ -207,20 +215,20 @@ function renderList(){
   renderPipe();
   const v=visible();
   if(!v.length){const hidden=jobs.filter(j=>(j.score||0)<3&&j.status!=="Passed").length;$("#list").innerHTML=`<div class="empty">${jobs.length?"Nothing here for this filter."+(hidden&&filter==="Active"&&!$("#showLow").checked?` ${hidden} low-scoring job${hidden>1?"s are":" is"} hidden.`:""):"No jobs yet. Claude adds new matches on its next scheduled search."}</div>`;return}
-  $("#list").innerHTML=v.map(j=>`<button type="button" class="row" data-id="${esc(j.id)}" aria-current="${j.id===openId}"><span class="sc s${esc(j.score||0)}" style="--p:${(Number(j.score)||0)*20}" aria-label="Relevance ${esc(j.score||0)} of 5">${esc(j.score||"?")}</span><span><h3>${esc(j.title)}</h3><div class="meta">${esc(j.company)} · ${esc(j.location)}${j.pay&&j.pay!=="N/A"?" · "+esc(j.pay):""}</div><span class="tags"><span class="tag st">${esc(j.status||"New")}</span>${j.applyQueued?`<span class="tag q">${esc(j.applyState==="awaiting_approval"?"Ready for your OK":"In apply queue")}</span>`:""}${j.call?`<span class="tag">${esc(j.call)}</span>`:""}${j.posted?`<span class="tag">Posted ${esc(j.posted)}</span>`:""}</span></span></button>`).join("");
+  $("#list").innerHTML=v.map(j=>`<button type="button" class="row" data-id="${esc(j.id)}" aria-current="${j.id===openId}"><span class="sc s${esc(j.score||0)}" style="--p:${(Number(j.score)||0)*20}" aria-label="Relevance ${esc(j.score||0)} of 5">${esc(j.score||"?")}</span><span><h3>${esc(j.title)}</h3><div class="meta">${esc(j.company)} · ${esc(j.location)}${j.pay&&j.pay!=="N/A"?" · "+esc(j.pay):""}</div><span class="tags"><span class="tag st">${esc(j.status||"New")}</span>${j.applyQueued?`<span class="tag q${j.applyState==="needs_you"?" warn":""}">${esc(QTAG[j.applyState]||"In apply queue")}</span>`:""}${j.call?`<span class="tag">${esc(j.call)}</span>`:""}${j.posted?`<span class="tag">Posted ${esc(j.posted)}</span>`:""}</span></span></button>`).join("");
 }
 function li(a){return(Array.isArray(a)&&a.length)?"<ul>"+a.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":"<p class='meta'>None noted.</p>"}
 function renderDetail(){
   const j=jobs.find(x=>x.id===openId),d=$("#detail");
   if(!j){d.classList.remove("open");d.innerHTML='<div class="empty">Select a job to see the review and posting.</div>';return}
   const url=safeUrl(j.url);
-  const stateTxt={queued:"Queued. In the Claude app, say \"work my apply queue\" and Claude will open the application in your Chrome, fill it out for this job, and ask you before it submits.",in_progress:"Claude is filling out this application now.",awaiting_approval:"Filled out and waiting for your OK in Claude. Nothing has been submitted.",submitted:"Submitted with your approval.",failed:"Claude could not finish this one. See notes."}[j.applyState]||"";
+  const stateTxt=STATE_TXT[j.applyState]||"";
   d.innerHTML=`<button type="button" class="back" id="backBtn">Back to list</button>
   <h2>${esc(j.title)}</h2><div class="meta">${esc(j.company)} · ${esc(j.location)} · ${esc(j.jobType||"")} ${j.pay&&j.pay!=="N/A"?"· "+esc(j.pay):""}</div>
   <div class="big"><div class="tile"><div class="l">Relevance</div><div class="v">${esc(j.score||"?")}<small> / 5</small></div><div class="meter"><i style="width:${(Number(j.score)||0)*20}%"></i></div></div><div class="tile"><div class="l">Resume match</div><div class="v">${esc(j.matchScore??"?")}<small> / 100</small></div><div class="meter"><i style="width:${Math.max(0,Math.min(100,Number(j.matchScore)||0))}%"></i></div></div><div class="tile"><div class="l">Recommendation</div><div class="v" style="font-size:17px;line-height:1.3;margin-top:6px"><span class="call">${esc(j.call||"Not scored")}</span></div></div></div>
   ${j.summary?`<p class="lead">${esc(j.summary)}</p>`:""}
   <div class="stat" role="group" aria-label="Status">${STATUSES.map(s=>`<button type="button" data-s="${s}" aria-pressed="${(j.status||"New")===s}">${s}</button>`).join("")}</div>
-  <div class="applybox"><button type="button" id="applyBtn" class="${j.applyQueued?"":"go"}">${j.applyQueued?"Remove from apply queue":"Apply for me"}</button>${url?` <a href="${esc(url)}" target="_blank" rel="noopener">Open on Indeed</a>`:""}<p>${esc(stateTxt||"Adds this job to your apply queue. Claude tailors the application to this posting and never submits without asking you first.")}</p></div>
+  <div class="applybox">${j.applyState==="submitted"?"":`<button type="button" id="applyNow" class="now">Apply now</button>`}<button type="button" id="applyBtn" class="${j.applyQueued?"":"go"}">${j.applyQueued?"Remove from apply queue":"Apply for me"}</button>${url?` <a href="${esc(url)}" target="_blank" rel="noopener">Open posting</a>`:""}<p>${esc(stateTxt||"Apply for me: Claude tailors your resume and cover letter and submits on the next hourly run. Apply now: opens Claude with this job so it applies right away in your Chrome.")}</p></div>
   <div class="sec"><h3>Meets 80% of core requirements: ${j.meets80===true?"Yes":j.meets80===false?"No":"Not scored"}</h3>${j.meetsMissing?.length?li(j.meetsMissing):""}</div>
   <div class="sec"><h3>Top missing keywords or skills</h3>${li(j.missing)}</div>
   <div class="sec"><h3>Red flags a hiring manager would spot</h3>${li(j.redFlags)}</div>
@@ -289,6 +297,7 @@ $("#detail").addEventListener("click",async e=>{
   const j=jobs.find(x=>x.id===openId);if(!j)return;
   if(e.target.id==="backBtn"){openId=null;renderDetail();renderList();return}
   const s=e.target.closest("button[data-s]");if(s&&s.dataset.s!==j.status){await patch(j.id,{status:s.dataset.s,statusAt:new Date().toISOString()});return}
+  if(e.target.id==="applyNow"){const txt=nowPrompt(j);try{await navigator.clipboard.writeText(txt)}catch{}window.open("https://claude.ai/new?q="+encodeURIComponent(txt),"_blank","noopener");if(!j.applyQueued)await patch(j.id,{applyQueued:true,applyState:"queued",queuedAt:new Date().toISOString()});say("Opened Claude with this job. The request is also copied, so paste it if the chat box is empty.");return}
   if(e.target.id==="applyBtn")await patch(j.id,j.applyQueued?{applyQueued:false,applyState:null,queuedAt:null}:{applyQueued:true,applyState:"queued",queuedAt:new Date().toISOString()});
 });
 $("#detail").addEventListener("focusout",e=>{if(e.target.id!=="notes")return;const j=jobs.find(x=>x.id===openId);if(j&&e.target.value!==(j.notes||""))patch(j.id,{notes:e.target.value})});
